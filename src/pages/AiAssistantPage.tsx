@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Send, Bot, ShieldAlert } from 'lucide-react';
+import { Send, Bot, ShieldAlert, RotateCcw } from 'lucide-react';
 import { api, getApiError } from '../services/api';
 
 interface Message {
   role: 'user' | 'model';
   text: string;
   isError?: boolean;
+  retryQuestion?: string;
 }
 
 const SUGGESTIONS = [
@@ -25,13 +26,18 @@ export default function AiAssistantPage() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const sendQuestion = async (text: string) => {
+  const sendQuestion = async (text: string, isRetry = false) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
 
     const history = messages.filter((m) => !m.isError).slice(-6);
-    setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
-    setInput('');
+    if (isRetry) {
+      // Remove the previous error bubble before retrying
+      setMessages((prev) => prev.filter((m, i) => !(i === prev.length - 1 && m.isError)));
+    } else {
+      setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
+      setInput('');
+    }
     setLoading(true);
 
     try {
@@ -42,8 +48,9 @@ export default function AiAssistantPage() {
         ...prev,
         {
           role: 'model',
-          text: getApiError(err, 'Unable to reach the Gemini AI service. Please verify GEMINI_API_KEY in Settings > Secrets.'),
+          text: getApiError(err, 'Unable to reach the AI service right now. Please try again.'),
           isError: true,
+          retryQuestion: trimmed,
         },
       ]);
     } finally {
@@ -102,7 +109,18 @@ export default function AiAssistantPage() {
                     : 'bg-slate-50 border border-slate-200 text-slate-800'
                 }`}
               >
-                {m.text}
+                <div>{m.text}</div>
+                {m.isError && m.retryQuestion && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => sendQuestion(m.retryQuestion!, true)}
+                    className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#DC2626] bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Try Again
+                  </button>
+                )}
               </div>
             </div>
           ))}

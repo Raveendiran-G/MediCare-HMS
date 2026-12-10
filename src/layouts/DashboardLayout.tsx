@@ -29,7 +29,8 @@ import {
   CheckCheck,
 } from 'lucide-react';
 import { useAuth, type UserRole } from '../context/AuthContext';
-import { api, getApiError } from '../services/api';
+import { api, getApiError, prefetchApiGet } from '../services/api';
+import { prefetchDashboard } from '../services/dashboardCache';
 import { Modal } from '../components/ui/CommonUI';
 import { toast } from 'react-toastify';
 
@@ -99,11 +100,101 @@ export default function DashboardLayout() {
     }
   };
 
+  const prefetchRouteData = (to: string) => {
+    const today = new Date().toISOString().slice(0, 10);
+    switch (to) {
+      case '/dashboard':
+        prefetchDashboard();
+        break;
+      case '/patients':
+        prefetchApiGet('/patients', { page: 1, limit: 10 });
+        break;
+      case '/doctors':
+        prefetchApiGet('/doctors', {});
+        prefetchApiGet('/departments');
+        break;
+      case '/departments':
+        prefetchApiGet('/departments');
+        break;
+      case '/appointments':
+        prefetchApiGet('/appointments', { page: 1, limit: 12 });
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        prefetchApiGet('/departments');
+        break;
+      case '/opd':
+        prefetchApiGet('/consultations', { page: 1, limit: 10 });
+        prefetchApiGet('/appointments', { date: today, limit: 50 });
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        break;
+      case '/ipd':
+        prefetchApiGet('/admissions');
+        prefetchApiGet('/wards');
+        prefetchApiGet('/rooms');
+        prefetchApiGet('/beds');
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        break;
+      case '/prescriptions':
+        prefetchApiGet('/prescriptions', { page: 1, limit: 10 });
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        break;
+      case '/pharmacy':
+        prefetchApiGet('/medicines', {});
+        prefetchApiGet('/pharmacy/stock');
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/prescriptions', { limit: 50 });
+        break;
+      case '/laboratory':
+        prefetchApiGet('/laboratory/tests', {});
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        break;
+      case '/billing':
+        prefetchApiGet('/invoices', { page: 1, limit: 12 });
+        prefetchApiGet('/patients', { limit: 100 });
+        break;
+      case '/staff':
+        prefetchApiGet('/staff', {});
+        prefetchApiGet('/departments');
+        break;
+      case '/reports':
+        prefetchApiGet('/reports/patients', {});
+        prefetchApiGet('/reports/appointments', {});
+        prefetchApiGet('/reports/pharmacy', {});
+        prefetchApiGet('/reports/comprehensive', {});
+        if (user && ['Super Admin', 'Hospital Admin', 'Accountant'].includes(user.role)) {
+          prefetchApiGet('/reports/revenue', {});
+        }
+        break;
+      case '/settings':
+        prefetchApiGet('/settings');
+        prefetchApiGet('/auth/users');
+        prefetchApiGet('/audit-logs');
+        break;
+      default:
+        break;
+    }
+  };
+
   useEffect(() => {
     fetchNotifications();
     const timer = setInterval(fetchNotifications, 45000);
-    return () => clearInterval(timer);
-  }, []);
+    // Warm shared lookup endpoints shortly after layout mount so switching to any nav tab is instant
+    const warmup = setTimeout(() => {
+      if (user && user.role !== 'Patient') {
+        prefetchApiGet('/patients', { limit: 100 });
+        prefetchApiGet('/doctors');
+        prefetchApiGet('/departments');
+      }
+    }, 350);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(warmup);
+    };
+  }, [user?.role]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -265,6 +356,8 @@ export default function DashboardLayout() {
                 key={item.to}
                 to={item.to}
                 title={collapsed ? item.label : undefined}
+                onMouseEnter={() => prefetchRouteData(item.to)}
+                onFocus={() => prefetchRouteData(item.to)}
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                     isActive

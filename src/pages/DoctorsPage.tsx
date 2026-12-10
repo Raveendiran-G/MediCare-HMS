@@ -4,6 +4,20 @@ import { api, getApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { Modal, ConfirmDialog, StatusLabel, FileUploadField, formatINR, EmptyState } from '../components/ui/CommonUI';
 import { toast } from 'react-toastify';
+import cardiologyAvatar from '../assets/images/doctor_avatar_cardiology_1796895987860.jpg';
+import neurologyAvatar from '../assets/images/doctor_avatar_neurology_1796895983696.jpg';
+import pediatricsAvatar from '../assets/images/doctor_avatar_pediatrics_1796895985009.jpg';
+
+const SEEDED_AVATARS: Record<string, string> = {
+  '/src/assets/images/doctor_avatar_cardiology_1796895987860.jpg': cardiologyAvatar,
+  '/src/assets/images/doctor_avatar_neurology_1796895983696.jpg': neurologyAvatar,
+  '/src/assets/images/doctor_avatar_pediatrics_1796895985009.jpg': pediatricsAvatar,
+};
+
+function resolveDoctorAvatar(url?: string): string {
+  if (!url) return '';
+  return SEEDED_AVATARS[url] || url;
+}
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -227,8 +241,10 @@ export default function DoctorsPage() {
               <div className="flex items-start gap-3.5">
                 {d.profileImage ? (
                   <img
-                    src={d.profileImage}
+                    src={resolveDoctorAvatar(d.profileImage)}
                     alt={d.fullName}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
                   />

@@ -673,18 +673,21 @@ router.post(
         return;
       }
 
-      const answer = await askHospitalAdminAssistant(String(question).trim(), Array.isArray(history) ? history : []);
+      const { answer, model } = await askHospitalAdminAssistant(
+        String(question).trim(),
+        Array.isArray(history) ? history : []
+      );
       await recordAuditLog({
         req,
         action: 'AI_ASSISTANT_QUERY',
         module: 'AI Assistant',
-        recordId: 'gemini-4-hydrogen',
+        recordId: model,
         details: `Administrative analytics query (${String(question).slice(0, 80)})`,
       });
 
-      res.json({ answer, model: 'gemini-4-hydrogen' });
+      res.json({ answer, model });
     } catch (err: any) {
-      const status = err?.status || (err?.message?.includes('API_KEY') ? 401 : 500);
+      const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500;
       res.status(status).json({
         error: err?.message || 'Unable to process AI administrative query. Check GEMINI_API_KEY in Settings > Secrets.',
       });

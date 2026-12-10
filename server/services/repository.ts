@@ -251,16 +251,73 @@ export interface FindOptions {
   projection?: string | Record<string, 0 | 1>;
 }
 
+// Short-lived per-collection read cache with automatic write invalidation
+// Keeps MongoDB Atlas latency under ~10ms on rapid page transitions and AI snapshots
+const READ_CACHE_TTL_MS = 15_000;
+const UNCACHEABLE_COLLECTIONS = new Set<CollectionName>(['users']);
+const readCache = new Map<string, { value: any; expiresAt: number }>();
+const inflightReads = new Map<string, Promise<any>>();
+
+function makeReadKey(op: string, collection: CollectionName, payload: any): string {
+  return `${collection}::${op}::${JSON.stringify(payload)}`;
+}
+
+export function invalidateCollectionCache(collection: CollectionName): void {
+  const prefix = `${collection}::`;
+  for (const key of readCache.keys()) {
+    if (key.startsWith(prefix)) {
+      readCache.delete(key);
+    }
+  }
+}
+
+async function cachedRead<T>(
+  collection: CollectionName,
+  op: string,
+  payload: any,
+  loader: () => Promise<T>
+): Promise<T> {
+  if (UNCACHEABLE_COLLECTIONS.has(collection) || !isMongoConnected()) {
+    return loader();
+  }
+  const key = makeReadKey(op, collection, payload);
+  const hit = readCache.get(key);
+  if (hit && Date.now() < hit.expiresAt) {
+    return hit.value as T;
+  }
+  const inflight = inflightReads.get(key);
+  if (inflight) {
+    return inflight as Promise<T>;
+  }
+  const req = loader()
+    .then((result) => {
+      if (readCache.size > 400) {
+        readCache.clear();
+      }
+      readCache.set(key, { value: result, expiresAt: Date.now() + READ_CACHE_TTL_MS });
+      return result;
+    })
+    .finally(() => {
+      if (inflightReads.get(key) === req) {
+        inflightReads.delete(key);
+      }
+    });
+  inflightReads.set(key, req);
+  return req;
+}
+
 export const repo = {
   async find(collection: CollectionName, filter: Record<string, any> = {}, options: FindOptions = {}): Promise<any[]> {
     if (isMongoConnected()) {
-      let query = MODELS[collection].find(filter);
-      if (options.projection) query = query.select(options.projection);
-      if (options.sort) query = query.sort(options.sort);
-      if (options.skip) query = query.skip(options.skip);
-      if (options.limit) query = query.limit(options.limit);
-      const docs = await query.lean().exec();
-      return docs.map(normalizeDoc);
+      return cachedRead(collection, 'find', { filter, options }, async () => {
+        let query = MODELS[collection].find(filter);
+        if (options.projection) query = query.select(options.projection);
+        if (options.sort) query = query.sort(options.sort);
+        if (options.skip) query = query.skip(options.skip);
+        if (options.limit) query = query.limit(options.limit);
+        const docs = await query.lean().exec();
+        return docs.map(normalizeDoc);
+      });
     }
     const store = loadLocalStore();
     let docs = store[collection].filter((d) => matchesFilter(d, filter));
@@ -272,7 +329,7 @@ export const repo = {
 
   async count(collection: CollectionName, filter: Record<string, any> = {}): Promise<number> {
     if (isMongoConnected()) {
-      return MODELS[collection].countDocuments(filter).exec();
+      return cachedRead(collection, 'count', { filter }, () => MODELS[collection].countDocuments(filter).exec());
     }
     const store = loadLocalStore();
     return store[collection].filter((d) => matchesFilter(d, filter)).length;
@@ -280,8 +337,10 @@ export const repo = {
 
   async findOne(collection: CollectionName, filter: Record<string, any>): Promise<any | null> {
     if (isMongoConnected()) {
-      const doc = await MODELS[collection].findOne(filter).lean().exec();
-      return normalizeDoc(doc);
+      return cachedRead(collection, 'findOne', { filter }, async () => {
+        const doc = await MODELS[collection].findOne(filter).lean().exec();
+        return normalizeDoc(doc);
+      });
     }
     const store = loadLocalStore();
     const found = store[collection].find((d) => matchesFilter(d, filter));
@@ -291,12 +350,14 @@ export const repo = {
   async findById(collection: CollectionName, id: string): Promise<any | null> {
     if (!id) return null;
     if (isMongoConnected()) {
-      try {
-        const doc = await MODELS[collection].findById(id).lean().exec();
-        return normalizeDoc(doc);
-      } catch {
-        return null;
-      }
+      return cachedRead(collection, 'findById', { id }, async () => {
+        try {
+          const doc = await MODELS[collection].findById(id).lean().exec();
+          return normalizeDoc(doc);
+        } catch {
+          return null;
+        }
+      });
     }
     const store = loadLocalStore();
     const found = store[collection].find((d) => String(d._id) === String(id));
@@ -304,6 +365,7 @@ export const repo = {
   },
 
   async create(collection: CollectionName, payload: Record<string, any>): Promise<any> {
+    invalidateCollectionCache(collection);
     if (isMongoConnected()) {
       const created = await MODELS[collection].create(payload);
       return normalizeDoc(created);
@@ -324,6 +386,7 @@ export const repo = {
 
   async updateById(collection: CollectionName, id: string, updates: Record<string, any>): Promise<any | null> {
     if (!id) return null;
+    invalidateCollectionCache(collection);
     if (isMongoConnected()) {
       try {
         const updated = await MODELS[collection]
@@ -367,6 +430,7 @@ export const repo = {
     filter: Record<string, any>,
     updates: Record<string, any>
   ): Promise<number> {
+    invalidateCollectionCache(collection);
     if (isMongoConnected()) {
       const res = await MODELS[collection].updateMany(filter, updates).exec();
       return res.modifiedCount || 0;
@@ -392,6 +456,7 @@ export const repo = {
 
   async deleteById(collection: CollectionName, id: string): Promise<boolean> {
     if (!id) return false;
+    invalidateCollectionCache(collection);
     if (isMongoConnected()) {
       try {
         const deleted = await MODELS[collection].findByIdAndDelete(id).exec();

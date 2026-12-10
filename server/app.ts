@@ -13,28 +13,27 @@ import clinicalRoutes from './routes/clinicalRoutes.js';
 import operationsRoutes from './routes/operationsRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 
-let initPromise: Promise<void> | null = null;
-let lastConnectAttemptAt = 0;
+let settingsReady = false;
+let initInFlight: Promise<void> | null = null;
 
 async function ensureApiReady(): Promise<void> {
-  if (isMongoConnected() && initPromise) {
-    return initPromise;
+  if (isMongoConnected() && settingsReady) {
+    return;
   }
-  const now = Date.now();
-  // Retry connecting if MongoDB Atlas is not yet connected (with 5s cooldown)
-  if (!initPromise || (!isMongoConnected() && now - lastConnectAttemptAt > 5000)) {
-    lastConnectAttemptAt = now;
-    initPromise = (async () => {
+  if (!initInFlight) {
+    initInFlight = (async () => {
       await connectDatabase();
       if (isMongoConnected() || !process.env.VERCEL) {
-        await ensureHospitalSettings();
+        if (!settingsReady) {
+          await ensureHospitalSettings();
+          settingsReady = true;
+        }
       }
-    })().catch((err) => {
-      initPromise = null;
-      throw err;
+    })().finally(() => {
+      initInFlight = null;
     });
   }
-  await initPromise;
+  await initInFlight;
 }
 
 function buildAllowedOrigins(): Set<string> {

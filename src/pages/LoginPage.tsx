@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { HeartPulse, ShieldCheck, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api, getApiError } from '../services/api';
+import hospitalHeroImg from '../assets/images/hospital_login_hero_1796895980594.jpg';
 import { toast } from 'react-toastify';
 
 const DEMO_ROLE_ACCOUNTS = [
@@ -138,8 +139,10 @@ export default function LoginPage() {
       {/* Left Brand Architectural Panel */}
       <div className="hidden lg:flex lg:col-span-5 xl:col-span-5 relative overflow-hidden bg-slate-900">
         <img
-          src="/src/assets/images/hospital_login_hero_1796895980594.jpg"
+          src={hospitalHeroImg}
           alt="MediCare Multi-Specialty Hospital Atrium"
+          decoding="async"
+          fetchPriority="high"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"
         />

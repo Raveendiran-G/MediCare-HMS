@@ -112,10 +112,161 @@ async function buildDeidentifiedOperationalContext(): Promise<string> {
   return JSON.stringify(summary, null, 2);
 }
 
+interface ParsedGeminiError {
+  status: number;
+  code: string;
+  message: string;
+  isTransient: boolean;
+}
+
+function parseGeminiError(err: any): ParsedGeminiError {
+  const rawMsg =
+    typeof err?.message === 'string'
+      ? err.message
+      : typeof err?.error?.message === 'string'
+      ? err.error.message
+      : '';
+  let status = Number(err?.status || err?.statusCode || err?.code || err?.error?.code || 500);
+  let code = String(err?.statusText || err?.error?.status || '');
+  let message = rawMsg;
+
+  // @google/genai often embeds the upstream JSON payload in err.message (sometimes with a prefix)
+  const jsonStart = rawMsg.indexOf('{');
+  const jsonEnd = rawMsg.lastIndexOf('}');
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(rawMsg.slice(jsonStart, jsonEnd + 1));
+      const inner = parsed?.error || parsed;
+      if (inner?.code) status = Number(inner.code);
+      if (inner?.status) code = String(inner.status);
+      if (inner?.message) message = String(inner.message);
+    } catch {
+      // Keep original message if not valid JSON
+    }
+  }
+
+  const upper = `${code} ${message} ${rawMsg}`.toUpperCase();
+  if (upper.includes('API_KEY_INVALID') || upper.includes('API KEY NOT VALID') || status === 401) {
+    return {
+      status: 401,
+      code: 'API_KEY_INVALID',
+      message: 'Your Gemini API key appears invalid. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      isTransient: false,
+    };
+  }
+  if (upper.includes('PERMISSION_DENIED') || status === 403) {
+    return {
+      status: 403,
+      code: 'PERMISSION_DENIED',
+      message: 'Gemini API access was denied. Please check your GEMINI_API_KEY permissions in Settings > Secrets.',
+      isTransient: false,
+    };
+  }
+  if (status === 429 || upper.includes('RESOURCE_EXHAUSTED') || upper.includes('QUOTA')) {
+    return {
+      status: 429,
+      code: 'RESOURCE_EXHAUSTED',
+      message: 'Gemini API rate limit reached. Please wait a moment and try again, or select a billing-enabled key in Settings > Secrets.',
+      isTransient: true,
+    };
+  }
+  if (
+    status === 503 ||
+    status === 500 ||
+    status === 504 ||
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('HIGH DEMAND') ||
+    upper.includes('OVERLOADED')
+  ) {
+    return {
+      status: 503,
+      code: 'UNAVAILABLE',
+      message: 'The AI model is temporarily experiencing high demand. Please retry in a few seconds.',
+      isTransient: true,
+    };
+  }
+
+  return {
+    status: status >= 400 && status < 600 ? status : 500,
+    code: code || 'INTERNAL_ERROR',
+    message:
+      message && !message.trim().startsWith('{')
+        ? message
+        : 'Unable to process your AI administrative request right now. Please try again.',
+    isTransient: status >= 500,
+  };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetryAndFallback(
+  ai: GoogleGenAI,
+  prompt: string
+): Promise<{ answer: string; model: string }> {
+  const candidates: Array<{ model: string; config: Record<string, any>; maxAttempts: number }> = [
+    {
+      model: 'gemini-3.5-flash-lite',
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+      },
+      maxAttempts: 2,
+    },
+    {
+      model: 'gemini-4-hydrogen',
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+      maxAttempts: 2,
+    },
+  ];
+
+  let lastParsed: ParsedGeminiError | null = null;
+
+  for (const candidate of candidates) {
+    for (let attempt = 1; attempt <= candidate.maxAttempts; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidate.model,
+          contents: prompt,
+          config: candidate.config,
+        });
+        const text = response.text?.trim();
+        if (text) {
+          return { answer: text, model: candidate.model };
+        }
+        throw new Error('Empty response from Gemini API.');
+      } catch (err) {
+        const parsed = parseGeminiError(err);
+        lastParsed = parsed;
+
+        // Do not retry or failover on auth/permission/client errors
+        if (!parsed.isTransient) {
+          const finalErr: any = new Error(parsed.message);
+          finalErr.status = parsed.status;
+          throw finalErr;
+        }
+
+        if (attempt < candidate.maxAttempts) {
+          await delay(700 * attempt);
+        }
+      }
+    }
+  }
+
+  const finalErr: any = new Error(
+    lastParsed?.message || 'The AI service is temporarily experiencing high demand. Please try again in a few seconds.'
+  );
+  finalErr.status = lastParsed?.status || 503;
+  throw finalErr;
+}
+
 export async function askHospitalAdminAssistant(
   question: string,
   history: { role: 'user' | 'model'; text: string }[] = []
-): Promise<string> {
+): Promise<{ answer: string; model: string }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const err: any = new Error(
@@ -146,18 +297,5 @@ ${operationalSnapshot}
 ${recentHistory ? `RECENT CONVERSATION:\n${recentHistory}\n\n` : ''}ADMINISTRATOR QUESTION:
 ${question}`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
-
-  const text = response.text;
-  if (!text) {
-    throw new Error('Gemini API returned an empty response. Please try again.');
-  }
-  return text;
+  return generateWithRetryAndFallback(ai, prompt);
 }

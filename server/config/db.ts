@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 type MongooseServerlessCache = {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
+  listenersAttached?: boolean;
 };
 
 const globalWithMongoose = globalThis as typeof globalThis & {
@@ -11,11 +12,35 @@ const globalWithMongoose = globalThis as typeof globalThis & {
 
 const cached: MongooseServerlessCache =
   globalWithMongoose.__medicareHmsMongoose ||
-  (globalWithMongoose.__medicareHmsMongoose = { conn: null, promise: null });
+  (globalWithMongoose.__medicareHmsMongoose = { conn: null, promise: null, listenersAttached: false });
 
 let mongoConnected = false;
 let connectionMode: 'mongodb_atlas' | 'local_document_store' = 'local_document_store';
 let databaseNotice = '';
+
+function attachConnectionListeners() {
+  if (cached.listenersAttached) return;
+  cached.listenersAttached = true;
+
+  mongoose.connection.on('connected', () => {
+    mongoConnected = true;
+    connectionMode = 'mongodb_atlas';
+    databaseNotice = '';
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    mongoConnected = false;
+    cached.conn = null;
+    cached.promise = null;
+  });
+
+  mongoose.connection.on('error', (err) => {
+    mongoConnected = false;
+    cached.conn = null;
+    cached.promise = null;
+    databaseNotice = `MongoDB Atlas connection error (${(err as Error)?.message?.split('\n')[0] || 'connection reset'}).`;
+  });
+}
 
 function safeEncodeCredentialPart(value: string): string {
   try {
@@ -94,10 +119,14 @@ function normalizeMongoUri(raw?: string): { uri: string | null; reason?: string 
 }
 
 export async function connectDatabase(): Promise<void> {
+  attachConnectionListeners();
+
   // Reuse active pooled connection across warm serverless invocations
-  if (cached.conn && mongoose.connection.readyState === 1) {
+  if (mongoose.connection.readyState === 1) {
+    cached.conn = mongoose;
     mongoConnected = true;
     connectionMode = 'mongodb_atlas';
+    databaseNotice = '';
     return;
   }
 
@@ -113,7 +142,11 @@ export async function connectDatabase(): Promise<void> {
   }
 
   try {
-    if (!cached.promise) {
+    // Only reuse an in-flight promise if Mongoose is actively connecting (readyState === 2).
+    // If disconnected (0) or disconnecting (3), discard any stale resolved promise and reconnect cleanly.
+    const currentState = Number(mongoose.connection.readyState);
+    if (!cached.promise || currentState !== 2) {
+      cached.conn = null;
       cached.promise = mongoose.connect(uri, {
         serverSelectionTimeoutMS: 8000,
         socketTimeoutMS: 45000,
@@ -121,10 +154,19 @@ export async function connectDatabase(): Promise<void> {
       });
     }
     cached.conn = await cached.promise;
-    mongoConnected = mongoose.connection.readyState === 1;
-    connectionMode = mongoConnected ? 'mongodb_atlas' : 'local_document_store';
-    databaseNotice = '';
-    console.log('[MediCare HMS] Connected to MongoDB Atlas via Mongoose ODM.');
+    const postState = Number(mongoose.connection.readyState);
+    if (postState === 1) {
+      mongoConnected = true;
+      connectionMode = 'mongodb_atlas';
+      databaseNotice = '';
+      console.log('[MediCare HMS] Connected to MongoDB Atlas via Mongoose ODM.');
+    } else {
+      cached.promise = null;
+      cached.conn = null;
+      mongoConnected = false;
+      connectionMode = 'local_document_store';
+      databaseNotice = `MongoDB Atlas connection did not reach ready state (state=${postState}). Please retry.`;
+    }
   } catch (err) {
     cached.promise = null;
     cached.conn = null;
@@ -137,11 +179,11 @@ export async function connectDatabase(): Promise<void> {
 }
 
 export function isMongoConnected(): boolean {
-  return mongoConnected && mongoose.connection.readyState === 1;
+  return mongoose.connection.readyState === 1;
 }
 
 export function getDatabaseMode(): 'mongodb_atlas' | 'local_document_store' {
-  return connectionMode;
+  return mongoose.connection.readyState === 1 ? 'mongodb_atlas' : 'local_document_store';
 }
 
 export function getDatabaseNotice(): string {
