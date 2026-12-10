@@ -20,30 +20,54 @@ const STAFF_ROLES = [
   'Accountant',
 ] as const;
 
+// Short-lived in-memory cache for dashboard overview to avoid hammering Atlas on rapid navigations
+let dashboardCachePayload: { data: any; expiresAt: number } | null = null;
+const DASHBOARD_CACHE_TTL_MS = 10_000;
+
 // ==========================================
 // DASHBOARD DYNAMIC ENDPOINTS (/api/dashboard/*)
 // ==========================================
 router.get('/dashboard/stats', protect, authorize(...STAFF_ROLES), async (req: AuthenticatedRequest, res, next) => {
   try {
+    const forceFresh = req.query.fresh === '1' || req.query.fresh === 'true';
+    if (!forceFresh && dashboardCachePayload && Date.now() < dashboardCachePayload.expiresAt) {
+      res.setHeader('Cache-Control', 'private, max-age=5');
+      res.json(dashboardCachePayload.data);
+      return;
+    }
+
     const [patients, doctors, staff, appointments, admissions, beds, wards, departments, invoices, payments, labTests, medicines, batches, auditLogs] =
       await Promise.all([
-        repo.find('patients', { isArchived: false }, { sort: { registrationDate: -1 } }),
-        repo.find('doctors'),
-        repo.find('staff'),
-        repo.find('appointments', {}, { sort: { appointmentDate: 1, startTime: 1 } }),
-        repo.find('admissions'),
-        repo.find('beds'),
-        repo.find('wards'),
-        repo.find('departments'),
-        repo.find('invoices', {}, { sort: { invoiceDate: -1 } }),
-        repo.find('payments', {}, { sort: { paymentDate: -1 } }),
-        repo.find('laboratory_tests', {}, { sort: { orderedDate: -1 } }),
-        repo.find('medicines'),
-        repo.find('medicine_batches'),
+        repo.find(
+          'patients',
+          { isArchived: false },
+          { sort: { registrationDate: -1 }, projection: '_id patientId fullName gender bloodGroup registrationDate createdAt' }
+        ),
+        repo.find('doctors', {}, { projection: '_id fullName status departmentId' }),
+        repo.find('staff', {}, { projection: '_id employmentStatus' }),
+        repo.find(
+          'appointments',
+          {},
+          { sort: { appointmentDate: 1, startTime: 1 }, projection: '_id appointmentId patientId doctorId departmentId appointmentDate startTime status isEmergency' }
+        ),
+        repo.find('admissions', {}, { projection: '_id admissionStatus isEmergency' }),
+        repo.find('beds', {}, { projection: '_id wardId bedStatus' }),
+        repo.find('wards', {}, { projection: '_id wardName' }),
+        repo.find('departments', {}, { projection: '_id departmentName' }),
+        repo.find('invoices', {}, { sort: { invoiceDate: -1 }, projection: '_id invoiceDate totalAmount balanceAmount items.category items.amount' }),
+        repo.find('payments', {}, { sort: { paymentDate: -1 }, projection: '_id paymentId patientId amount paymentMethod paymentStatus paymentDate' }),
+        repo.find(
+          'laboratory_tests',
+          {},
+          { sort: { orderedDate: -1 }, projection: '_id testId patientId doctorId testName testCategory testStatus orderedDate' }
+        ),
+        repo.find('medicines', {}, { projection: '_id medicineId medicineName category minimumStock' }),
+        repo.find('medicine_batches', {}, { projection: '_id medicineId quantity' }),
         repo.find('audit_logs', {}, { sort: { timestamp: -1 }, limit: 12 }),
       ]);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
     const patMap = Object.fromEntries(patients.map((p) => [p._id, p]));
     const docMap = Object.fromEntries(doctors.map((d) => [d._id, d]));
     const deptMap = Object.fromEntries(departments.map((d) => [d._id, d]));
@@ -106,7 +130,50 @@ router.get('/dashboard/stats', protect, authorize(...STAFF_ROLES), async (req: A
       };
     });
 
-    res.json({
+    // Embedded Revenue Analytics (eliminates separate /dashboard/revenue round-trip)
+    const revenueDaily: { date: string; collected: number; billed: number }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 86400000).toISOString().slice(0, 10);
+      const collected = payments
+        .filter((p) => p.paymentStatus !== 'Refunded' && String(p.paymentDate).slice(0, 10) === d)
+        .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      const billed = invoices
+        .filter((inv) => String(inv.invoiceDate).slice(0, 10) === d)
+        .reduce((s, inv) => s + (Number(inv.totalAmount) || 0), 0);
+      revenueDaily.push({ date: d.slice(5), collected, billed });
+    }
+    const byCategoryMap: Record<string, number> = {};
+    for (const inv of invoices) {
+      for (const item of inv.items || []) {
+        byCategoryMap[item.category] = (byCategoryMap[item.category] || 0) + (Number(item.amount) || 0);
+      }
+    }
+    const revenueByCategory = Object.entries(byCategoryMap).map(([category, amount]) => ({ category, amount }));
+
+    // Embedded Patient Registrations Chart (eliminates separate /dashboard/patients round-trip)
+    const patientDaily: { date: string; registrations: number }[] = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 86400000).toISOString().slice(0, 10);
+      const count = patients.filter((p) => String(p.registrationDate || p.createdAt).slice(0, 10) === d).length;
+      patientDaily.push({ date: d.slice(5), registrations: count });
+    }
+    const monthlyMap: Record<string, number> = {};
+    for (const p of patients) {
+      const ym = String(p.registrationDate || p.createdAt).slice(0, 7);
+      monthlyMap[ym] = (monthlyMap[ym] || 0) + 1;
+    }
+    const patientMonthly = Object.entries(monthlyMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, registrations]) => ({ month, registrations }));
+
+    // Embedded Appointment Status Breakdown (eliminates separate /dashboard/appointments round-trip)
+    const byStatusMap: Record<string, number> = {};
+    for (const a of appointments) {
+      byStatusMap[a.status] = (byStatusMap[a.status] || 0) + 1;
+    }
+    const appointmentByStatus = Object.entries(byStatusMap).map(([status, count]) => ({ status, count }));
+
+    const payload = {
       databaseMode: getDatabaseMode(),
       kpis: {
         totalPatients: patients.length,
@@ -139,7 +206,14 @@ router.get('/dashboard/stats', protect, authorize(...STAFF_ROLES), async (req: A
       lowStockAlerts,
       deptStats,
       bedOccupancyByWard,
-    });
+      revenue: { daily: revenueDaily, byCategory: revenueByCategory },
+      patientCharts: { daily: patientDaily, monthly: patientMonthly },
+      appointmentCharts: { byStatus: appointmentByStatus, total: appointments.length },
+    };
+
+    dashboardCachePayload = { data: payload, expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS };
+    res.setHeader('Cache-Control', 'private, max-age=5');
+    res.json(payload);
   } catch (err) {
     next(err);
   }

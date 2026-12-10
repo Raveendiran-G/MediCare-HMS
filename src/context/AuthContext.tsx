@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { api, setAccessToken } from '../services/api';
+import { prefetchDashboard, clearDashboardCache } from '../services/dashboardCache';
 
 export type UserRole =
   | 'Super Admin'
@@ -69,22 +70,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrap = useCallback(async () => {
     try {
-      const statusRes = await api.get('/auth/setup-status');
-      setRequiresInitialSetup(Boolean(statusRes.data.requiresInitialSetup));
-      setDatabaseMode(statusRes.data.databaseMode || 'local_document_store');
-      if (statusRes.data.hospital) {
-        setHospital({ ...DEFAULT_HOSPITAL, ...statusRes.data.hospital });
+      // Run setup-status and session refresh in parallel to eliminate sequential waterfall
+      const [statusResult, refreshResult] = await Promise.allSettled([
+        api.get('/auth/setup-status'),
+        api.post('/auth/refresh'),
+      ]);
+
+      let needsSetup = false;
+      if (statusResult.status === 'fulfilled') {
+        const statusData = statusResult.value.data;
+        needsSetup = Boolean(statusData.requiresInitialSetup);
+        setRequiresInitialSetup(needsSetup);
+        setDatabaseMode(statusData.databaseMode || 'local_document_store');
+        if (statusData.hospital) {
+          setHospital({ ...DEFAULT_HOSPITAL, ...statusData.hospital });
+        }
       }
 
-      if (!statusRes.data.requiresInitialSetup) {
-        try {
-          const refreshRes = await api.post('/auth/refresh');
-          setAccessToken(refreshRes.data.accessToken);
-          setUser(refreshRes.data.user);
-        } catch {
-          setAccessToken(null);
-          setUser(null);
+      if (!needsSetup && refreshResult.status === 'fulfilled') {
+        const { accessToken, user: nextUser } = refreshResult.value.data;
+        setAccessToken(accessToken);
+        setUser(nextUser);
+        if (nextUser && nextUser.role !== 'Patient') {
+          prefetchDashboard();
         }
+      } else {
+        setAccessToken(null);
+        setUser(null);
       }
     } catch {
       setUser(null);
@@ -101,6 +113,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await api.post('/auth/login', { email, password });
     setAccessToken(res.data.accessToken);
     setUser(res.data.user);
+    if (res.data.user?.role !== 'Patient') {
+      prefetchDashboard();
+    }
     return res.data.user as AuthUser;
   };
 
@@ -116,10 +131,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAccessToken(res.data.accessToken);
     setUser(res.data.user);
     setRequiresInitialSetup(false);
-    const statusRes = await api.get('/auth/setup-status');
-    if (statusRes.data.hospital) {
-      setHospital({ ...DEFAULT_HOSPITAL, ...statusRes.data.hospital });
-    }
+    prefetchDashboard();
+    api
+      .get('/auth/setup-status')
+      .then((statusRes) => {
+        if (statusRes.data.hospital) {
+          setHospital({ ...DEFAULT_HOSPITAL, ...statusRes.data.hospital });
+        }
+      })
+      .catch(() => {});
     return res.data.user as AuthUser;
   };
 
@@ -129,6 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAccessToken(null);
       setUser(null);
+      clearDashboardCache();
     }
   };
 

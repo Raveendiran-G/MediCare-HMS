@@ -14,15 +14,21 @@ import operationsRoutes from './routes/operationsRoutes.js';
 import analyticsRoutes from './routes/analyticsRoutes.js';
 
 let initPromise: Promise<void> | null = null;
+let lastConnectAttemptAt = 0;
 
 async function ensureApiReady(): Promise<void> {
   if (isMongoConnected() && initPromise) {
     return initPromise;
   }
-  if (!initPromise) {
+  const now = Date.now();
+  // Retry connecting if MongoDB Atlas is not yet connected (with 5s cooldown)
+  if (!initPromise || (!isMongoConnected() && now - lastConnectAttemptAt > 5000)) {
+    lastConnectAttemptAt = now;
     initPromise = (async () => {
       await connectDatabase();
-      await ensureHospitalSettings();
+      if (isMongoConnected() || !process.env.VERCEL) {
+        await ensureHospitalSettings();
+      }
     })().catch((err) => {
       initPromise = null;
       throw err;
@@ -100,9 +106,18 @@ export function createApiApp() {
   app.use(sanitizeMiddleware);
 
   // Ensure MongoDB connection & default hospital settings are initialized in serverless cold starts
-  app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
+  app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
     try {
       await ensureApiReady();
+      // On Vercel serverless, ephemeral /tmp storage is not shared across instances.
+      // Fail clearly with 503 instead of creating accounts that vanish on the next invocation.
+      const isHealthCheck = req.path === '/' || req.path === '' || req.path === '/health';
+      if (process.env.VERCEL && !isMongoConnected() && !isHealthCheck) {
+        res.status(503).json({
+          error: `Database not connected to MongoDB Atlas. ${getDatabaseNotice() || 'Set a valid MONGODB_URI in Vercel Environment Variables and allow 0.0.0.0/0 in Atlas Network Access.'}`,
+        });
+        return;
+      }
       next();
     } catch (err) {
       next(err);

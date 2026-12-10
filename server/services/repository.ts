@@ -248,12 +248,14 @@ export interface FindOptions {
   sort?: Record<string, 1 | -1>;
   skip?: number;
   limit?: number;
+  projection?: string | Record<string, 0 | 1>;
 }
 
 export const repo = {
   async find(collection: CollectionName, filter: Record<string, any> = {}, options: FindOptions = {}): Promise<any[]> {
     if (isMongoConnected()) {
       let query = MODELS[collection].find(filter);
+      if (options.projection) query = query.select(options.projection);
       if (options.sort) query = query.sort(options.sort);
       if (options.skip) query = query.skip(options.skip);
       if (options.limit) query = query.limit(options.limit);

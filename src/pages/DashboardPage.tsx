@@ -14,54 +14,78 @@ import {
 } from 'recharts';
 import { format } from 'date-fns';
 import { ArrowRight, RefreshCw, AlertTriangle } from 'lucide-react';
-import { api, getApiError } from '../services/api';
+import { getApiError } from '../services/api';
+import { fetchDashboardData, getCachedDashboard } from '../services/dashboardCache';
 import { formatINR, StatusLabel } from '../components/ui/CommonUI';
 import { toast } from 'react-toastify';
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState<any>(null);
-  const [revenueData, setRevenueData] = useState<any>(null);
-  const [patientCharts, setPatientCharts] = useState<any>(null);
-  const [apptCharts, setApptCharts] = useState<any>(null);
+  const initial = getCachedDashboard();
+  const [stats, setStats] = useState<any>(initial);
   const [patientChartMode, setPatientChartMode] = useState<'daily' | 'monthly'>('daily');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const loadDashboard = async () => {
-    setLoading(true);
+  const loadDashboard = async (forceFresh = false) => {
+    if (stats) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const [sRes, rRes, pRes, aRes] = await Promise.all([
-        api.get('/dashboard/stats'),
-        api.get('/dashboard/revenue'),
-        api.get('/dashboard/patients'),
-        api.get('/dashboard/appointments'),
-      ]);
-      setStats(sRes.data);
-      setRevenueData(rRes.data);
-      setPatientCharts(pRes.data);
-      setApptCharts(aRes.data);
+      const data = await fetchDashboardData(forceFresh);
+      setStats(data);
     } catch (err) {
       toast.error(getApiError(err, 'Failed to load dashboard analytics.'));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    loadDashboard();
+    loadDashboard(false);
   }, []);
 
-  if (loading || !stats) {
+  if (loading && !stats) {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-64 bg-slate-200 rounded animate-pulse" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Hospital Operations Dashboard</h1>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Live clinical census, appointment throughput, revenue collection, and inventory alerts
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {Array.from({ length: 9 }).map((_, i) => (
-            <div key={i} className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+            <div key={i} className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
           ))}
         </div>
       </div>
     );
   }
+
+  if (!stats) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+        <p className="text-sm font-semibold text-slate-900">Unable to load dashboard metrics.</p>
+        <button
+          type="button"
+          onClick={() => loadDashboard(true)}
+          className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-lg hover:bg-blue-700"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  const revenueData = stats.revenue;
+  const patientCharts = stats.patientCharts;
+  const apptCharts = stats.appointmentCharts;
 
   const k = stats.kpis;
   const kpiCards = [
@@ -88,11 +112,12 @@ export default function DashboardPage() {
         </div>
         <button
           type="button"
-          onClick={loadDashboard}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors self-start"
+          onClick={() => loadDashboard(true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors self-start disabled:opacity-60"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh Metrics
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing...' : 'Refresh Metrics'}
         </button>
       </div>
 
@@ -155,6 +180,7 @@ export default function DashboardPage() {
                   fill="#2563EB"
                   fillOpacity={0.12}
                   strokeWidth={2}
+                  isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -174,8 +200,8 @@ export default function DashboardPage() {
                 <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
                 <Tooltip formatter={(val: any) => formatINR(val)} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="billed" name="Invoiced (₹)" fill="#93C5FD" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="collected" name="Collected (₹)" fill="#0D9488" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="billed" name="Invoiced (₹)" fill="#93C5FD" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="collected" name="Collected (₹)" fill="#0D9488" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -194,7 +220,7 @@ export default function DashboardPage() {
                 <XAxis dataKey="status" tick={{ fontSize: 10, fill: '#64748B' }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
                 <Tooltip />
-                <Bar dataKey="count" name="Appointments" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="count" name="Appointments" fill="#2563EB" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -210,7 +236,7 @@ export default function DashboardPage() {
                 <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
                 <YAxis type="category" dataKey="department" width={95} tick={{ fontSize: 10, fill: '#475569' }} />
                 <Tooltip />
-                <Bar dataKey="appointments" name="Appointments" fill="#0D9488" radius={[0, 4, 4, 0]} />
+                <Bar dataKey="appointments" name="Appointments" fill="#0D9488" radius={[0, 4, 4, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -227,9 +253,9 @@ export default function DashboardPage() {
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} />
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="occupied" stackId="a" name="Occupied" fill="#DC2626" />
-                <Bar dataKey="available" stackId="a" name="Available" fill="#16A34A" />
-                <Bar dataKey="maintenance" stackId="a" name="Maintenance" fill="#F59E0B" />
+                <Bar dataKey="occupied" stackId="a" name="Occupied" fill="#DC2626" isAnimationActive={false} />
+                <Bar dataKey="available" stackId="a" name="Available" fill="#16A34A" isAnimationActive={false} />
+                <Bar dataKey="maintenance" stackId="a" name="Maintenance" fill="#F59E0B" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>

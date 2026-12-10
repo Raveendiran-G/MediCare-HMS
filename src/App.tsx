@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
@@ -6,22 +6,32 @@ import { AuthProvider, useAuth, type UserRole } from './context/AuthContext';
 import DashboardLayout from './layouts/DashboardLayout';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
-import PatientsPage from './pages/PatientsPage';
-import PatientProfilePage from './pages/PatientProfilePage';
-import DoctorsPage from './pages/DoctorsPage';
-import DepartmentsPage from './pages/DepartmentsPage';
-import AppointmentsPage from './pages/AppointmentsPage';
-import OpdPage from './pages/OpdPage';
-import IpdWardsPage from './pages/IpdWardsPage';
-import PrescriptionsPage from './pages/PrescriptionsPage';
-import PharmacyPage from './pages/PharmacyPage';
-import LaboratoryPage from './pages/LaboratoryPage';
-import BillingPage from './pages/BillingPage';
-import StaffPage from './pages/StaffPage';
-import ReportsPage from './pages/ReportsPage';
-import AiAssistantPage from './pages/AiAssistantPage';
-import PatientPortalPage from './pages/PatientPortalPage';
-import SettingsPage from './pages/SettingsPage';
+
+const PatientsPage = lazy(() => import('./pages/PatientsPage'));
+const PatientProfilePage = lazy(() => import('./pages/PatientProfilePage'));
+const DoctorsPage = lazy(() => import('./pages/DoctorsPage'));
+const DepartmentsPage = lazy(() => import('./pages/DepartmentsPage'));
+const AppointmentsPage = lazy(() => import('./pages/AppointmentsPage'));
+const OpdPage = lazy(() => import('./pages/OpdPage'));
+const IpdWardsPage = lazy(() => import('./pages/IpdWardsPage'));
+const PrescriptionsPage = lazy(() => import('./pages/PrescriptionsPage'));
+const PharmacyPage = lazy(() => import('./pages/PharmacyPage'));
+const LaboratoryPage = lazy(() => import('./pages/LaboratoryPage'));
+const BillingPage = lazy(() => import('./pages/BillingPage'));
+const StaffPage = lazy(() => import('./pages/StaffPage'));
+const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const AiAssistantPage = lazy(() => import('./pages/AiAssistantPage'));
+const PatientPortalPage = lazy(() => import('./pages/PatientPortalPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+
+function PageFallback() {
+  return (
+    <div className="space-y-4">
+      <div className="h-7 w-56 bg-slate-200 rounded animate-pulse" />
+      <div className="h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
+    </div>
+  );
+}
 
 function ProtectedRoute({
   children,
@@ -42,7 +52,7 @@ function ProtectedRoute({
   if (roles && !roles.includes(user.role)) {
     return <Navigate to={user.role === 'Patient' ? '/portal' : '/dashboard'} replace />;
   }
-  return <>{children}</>;
+  return <Suspense fallback={<PageFallback />}>{children}</Suspense>;
 }
 
 function RootRedirect() {
