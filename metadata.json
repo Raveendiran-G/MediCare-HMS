@@ -1,0 +1,6 @@
+{
+  "name": "MediCare HMS",
+  "description": "Full-stack Hospital Management System managing patients, doctors, appointments, OPD/IPD, wards, beds, pharmacy, laboratory, billing, staff, analytics, patient portal, and Gemini AI operational insights on MongoDB Atlas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
