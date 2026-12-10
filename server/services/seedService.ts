@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { repo } from './repository.ts';
+import { repo } from './repository.js';
 
 export const DEFAULT_DEPARTMENTS = [
   { departmentName: 'Cardiology', departmentCode: 'CARD', description: 'Heart and cardiovascular diagnostics, interventional cardiology, and telemetry.' },

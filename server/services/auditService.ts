@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { repo } from './repository.ts';
+import { repo } from './repository.js';
 
 export async function recordAuditLog(params: {
   req?: Request;

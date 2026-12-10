@@ -1,12 +1,23 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import multer from 'multer';
 
-export const UPLOAD_DIR = path.resolve(process.cwd(), 'server', 'uploads');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+export const UPLOAD_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'medicare-hms-uploads')
+  : path.resolve(process.cwd(), 'server', 'uploads');
+
+function ensureUploadDir(): void {
+  try {
+    if (!fs.existsSync(UPLOAD_DIR)) {
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('[MediCare HMS] Upload directory initialization warning:', (err as Error).message);
+  }
 }
 
 const ALLOWED_MIME_TYPES: Record<string, string> = {
@@ -18,9 +29,7 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    if (!fs.existsSync(UPLOAD_DIR)) {
-      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    }
+    ensureUploadDir();
     cb(null, UPLOAD_DIR);
   },
   filename: (_req, file, cb) => {

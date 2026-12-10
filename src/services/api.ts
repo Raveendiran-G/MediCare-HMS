@@ -1,5 +1,17 @@
 import axios from 'axios';
 
+// Environment-based API URL:
+// - Uses same-origin '/api' by default (Vercel unified deployment, Cloud Run, and Vite dev server)
+// - Supports VITE_API_URL (e.g. 'https://api.example.com' or 'https://api.example.com/api') when backend is hosted separately
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (!configured) return '/api';
+  const trimmed = configured.replace(/\/+$/, '');
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
 // Access token is strictly kept in JS memory (never localStorage or sessionStorage)
 let inMemoryAccessToken: string | null = null;
 
@@ -12,7 +24,7 @@ export function getAccessToken(): string | null {
 }
 
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   withCredentials: true,
   headers: {
     'X-Requested-With': 'XMLHttpRequest',
@@ -64,7 +76,7 @@ api.interceptors.response.use(
       isRefreshing = true;
       try {
         const res = await axios.post(
-          '/api/auth/refresh',
+          `${API_BASE_URL}/auth/refresh`,
           {},
           { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } }
         );

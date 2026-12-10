@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { UserRole } from '../models/index.ts';
-import type { AuthenticatedRequest } from './authMiddleware.ts';
-import { sanitizePayload } from '../utils/helpers.ts';
+import type { UserRole } from '../models/index.js';
+import type { AuthenticatedRequest } from './authMiddleware.js';
+import { sanitizePayload } from '../utils/helpers.js';
 
 export function authorize(...allowedRoles: UserRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {

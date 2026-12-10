@@ -2,9 +2,9 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Router } from 'express';
-import { repo } from '../services/repository.ts';
-import { USER_ROLES } from '../models/index.ts';
-import type { UserRole } from '../models/index.ts';
+import { repo } from '../services/repository.js';
+import { USER_ROLES } from '../models/index.js';
+import type { UserRole } from '../models/index.js';
 import {
   protect,
   signAccessToken,
@@ -13,12 +13,12 @@ import {
   clearRefreshCookie,
   getJwtSecret,
   type AuthenticatedRequest,
-} from '../middleware/authMiddleware.ts';
-import { authorize } from '../middleware/roleMiddleware.ts';
-import { recordAuditLog } from '../services/auditService.ts';
-import { ensureHospitalSettings, seedSyntheticHospitalData, hashPassword } from '../services/seedService.ts';
-import { getDatabaseMode } from '../config/db.ts';
-import { generateCode, isValidEmail } from '../utils/helpers.ts';
+} from '../middleware/authMiddleware.js';
+import { authorize } from '../middleware/roleMiddleware.js';
+import { recordAuditLog } from '../services/auditService.js';
+import { ensureHospitalSettings, seedSyntheticHospitalData, hashPassword } from '../services/seedService.js';
+import { getDatabaseMode } from '../config/db.js';
+import { generateCode, isValidEmail } from '../utils/helpers.js';
 
 const router = Router();
 

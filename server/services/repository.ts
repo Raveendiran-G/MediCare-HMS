@@ -1,7 +1,8 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { Model } from 'mongoose';
-import { isMongoConnected, newObjectId } from '../config/db.ts';
+import { isMongoConnected, newObjectId } from '../config/db.js';
 import {
   UserModel,
   PatientModel,
@@ -26,7 +27,7 @@ import {
   NotificationModel,
   AuditLogModel,
   HospitalSettingModel,
-} from '../models/index.ts';
+} from '../models/index.js';
 
 export type CollectionName =
   | 'users'
@@ -79,7 +80,10 @@ const MODELS: Record<CollectionName, Model<any>> = {
   hospital_settings: HospitalSettingModel,
 };
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'medicare-hms-data')
+  : path.resolve(process.cwd(), 'server', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'medicare-hms-store.json');
 
 type LocalStoreData = Record<CollectionName, Record<string, any>[]>;

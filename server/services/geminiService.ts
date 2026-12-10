@@ -1,5 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { repo } from './repository.ts';
+import { repo } from './repository.js';
 
 const SYSTEM_INSTRUCTION = `You are the MediCare HMS Administrative Analytics Assistant.
 You help hospital administrators, operations managers, accountants, pharmacists, and clinical leads interpret de-identified hospital operational metrics, revenue trends, appointment workload, bed occupancy, pharmacy inventory alerts, and MediCare HMS workflows.

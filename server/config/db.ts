@@ -1,5 +1,18 @@
 import mongoose from 'mongoose';
 
+type MongooseServerlessCache = {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
+};
+
+const globalWithMongoose = globalThis as typeof globalThis & {
+  __medicareHmsMongoose?: MongooseServerlessCache;
+};
+
+const cached: MongooseServerlessCache =
+  globalWithMongoose.__medicareHmsMongoose ||
+  (globalWithMongoose.__medicareHmsMongoose = { conn: null, promise: null });
+
 let mongoConnected = false;
 let connectionMode: 'mongodb_atlas' | 'local_document_store' = 'local_document_store';
 let databaseNotice = '';
@@ -81,11 +94,18 @@ function normalizeMongoUri(raw?: string): { uri: string | null; reason?: string 
 }
 
 export async function connectDatabase(): Promise<void> {
+  // Reuse active pooled connection across warm serverless invocations
+  if (cached.conn && mongoose.connection.readyState === 1) {
+    mongoConnected = true;
+    connectionMode = 'mongodb_atlas';
+    return;
+  }
+
   const { uri, reason } = normalizeMongoUri(process.env.MONGODB_URI);
   if (!uri) {
     databaseNotice = reason || 'MONGODB_URI is not configured.';
     console.warn(
-      `[MediCare HMS] ${databaseNotice} Running with persistent local document store until a valid MongoDB Atlas URI is configured in Secrets.`
+      `[MediCare HMS] ${databaseNotice} Running with persistent local document store until a valid MongoDB Atlas URI is configured.`
     );
     mongoConnected = false;
     connectionMode = 'local_document_store';
@@ -93,18 +113,24 @@ export async function connectDatabase(): Promise<void> {
   }
 
   try {
-    await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 8000,
-      maxPoolSize: 20,
-    });
-    mongoConnected = true;
-    connectionMode = 'mongodb_atlas';
+    if (!cached.promise) {
+      cached.promise = mongoose.connect(uri, {
+        serverSelectionTimeoutMS: 8000,
+        socketTimeoutMS: 45000,
+        maxPoolSize: 10,
+      });
+    }
+    cached.conn = await cached.promise;
+    mongoConnected = mongoose.connection.readyState === 1;
+    connectionMode = mongoConnected ? 'mongodb_atlas' : 'local_document_store';
     databaseNotice = '';
     console.log('[MediCare HMS] Connected to MongoDB Atlas via Mongoose ODM.');
   } catch (err) {
+    cached.promise = null;
+    cached.conn = null;
     const msg = (err as Error)?.message || 'Unable to reach MongoDB Atlas';
     databaseNotice = `MongoDB Atlas connection unavailable (${msg.split('\n')[0]}). Verify your MONGODB_URI and Atlas Network Access allowlist.`;
-    console.warn(`[MediCare HMS] ${databaseNotice} Using persistent local document store.`);
+    console.warn(`[MediCare HMS] ${databaseNotice} Using fallback document store.`);
     mongoConnected = false;
     connectionMode = 'local_document_store';
   }

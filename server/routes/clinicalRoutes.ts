@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { repo } from '../services/repository.ts';
-import { protect, type AuthenticatedRequest } from '../middleware/authMiddleware.ts';
-import { authorize } from '../middleware/roleMiddleware.ts';
-import { recordAuditLog, createNotification } from '../services/auditService.ts';
-import { generateCode, parsePagination } from '../utils/helpers.ts';
-import { WARD_TYPES } from '../models/index.ts';
+import { repo } from '../services/repository.js';
+import { protect, type AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { authorize } from '../middleware/roleMiddleware.js';
+import { recordAuditLog, createNotification } from '../services/auditService.js';
+import { generateCode, parsePagination } from '../utils/helpers.js';
+import { WARD_TYPES } from '../models/index.js';
 
 const router = Router();
 

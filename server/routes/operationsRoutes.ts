@@ -2,14 +2,14 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 import { Router } from 'express';
-import { repo } from '../services/repository.ts';
-import { protect, getJwtSecret, type AuthenticatedRequest } from '../middleware/authMiddleware.ts';
-import { authorize } from '../middleware/roleMiddleware.ts';
-import { secureUpload, resolveSafeUploadPath } from '../middleware/uploadMiddleware.ts';
-import { recordAuditLog, createNotification } from '../services/auditService.ts';
-import { ensureHospitalSettings } from '../services/seedService.ts';
-import { generateCode, parsePagination } from '../utils/helpers.ts';
-import { LAB_TEST_CATEGORIES, LAB_TEST_STATUSES, PAYMENT_METHODS, STAFF_CATEGORIES } from '../models/index.ts';
+import { repo } from '../services/repository.js';
+import { protect, getJwtSecret, type AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { authorize } from '../middleware/roleMiddleware.js';
+import { secureUpload, resolveSafeUploadPath } from '../middleware/uploadMiddleware.js';
+import { recordAuditLog, createNotification } from '../services/auditService.js';
+import { ensureHospitalSettings } from '../services/seedService.js';
+import { generateCode, parsePagination } from '../utils/helpers.js';
+import { LAB_TEST_CATEGORIES, LAB_TEST_STATUSES, PAYMENT_METHODS, STAFF_CATEGORIES } from '../models/index.js';
 
 const router = Router();
 

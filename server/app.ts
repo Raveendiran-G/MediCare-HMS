@@ -1,21 +1,66 @@
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import { sanitizeMiddleware } from './middleware/roleMiddleware.ts';
-import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.ts';
-import authRoutes from './routes/authRoutes.ts';
-import coreRoutes from './routes/coreRoutes.ts';
-import clinicalRoutes from './routes/clinicalRoutes.ts';
-import operationsRoutes from './routes/operationsRoutes.ts';
-import analyticsRoutes from './routes/analyticsRoutes.ts';
+import { connectDatabase, getDatabaseMode, getDatabaseNotice, isMongoConnected } from './config/db.js';
+import { ensureHospitalSettings } from './services/seedService.js';
+import { sanitizeMiddleware } from './middleware/roleMiddleware.js';
+import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import authRoutes from './routes/authRoutes.js';
+import coreRoutes from './routes/coreRoutes.js';
+import clinicalRoutes from './routes/clinicalRoutes.js';
+import operationsRoutes from './routes/operationsRoutes.js';
+import analyticsRoutes from './routes/analyticsRoutes.js';
+
+let initPromise: Promise<void> | null = null;
+
+async function ensureApiReady(): Promise<void> {
+  if (isMongoConnected() && initPromise) {
+    return initPromise;
+  }
+  if (!initPromise) {
+    initPromise = (async () => {
+      await connectDatabase();
+      await ensureHospitalSettings();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  await initPromise;
+}
+
+function buildAllowedOrigins(): Set<string> {
+  const extraCors = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const vercelHost = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.replace(/^https?:\/\//, '')}` : '';
+  const vercelProdHost = process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.replace(/^https?:\/\//, '')}`
+    : '';
+
+  return new Set(
+    [
+      process.env.CLIENT_URL?.replace(/\/+$/, ''),
+      process.env.APP_URL?.replace(/\/+$/, ''),
+      vercelHost,
+      vercelProdHost,
+      'https://medicare-hms-phi.vercel.app',
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      ...extraCors,
+    ].filter(Boolean) as string[]
+  );
+}
 
 export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Secure HTTP headers (configured cleanly for AI Studio iframe preview)
+  // Secure HTTP headers (compatible with Vercel production and AI Studio iframe preview)
   app.use(
     helmet({
       contentSecurityPolicy: false,
@@ -25,26 +70,27 @@ export function createApiApp() {
     })
   );
 
-  // Strict CORS origin validation (never wildcard on authenticated routes)
-  const allowedOrigins = new Set(
-    [
-      process.env.CLIENT_URL,
-      process.env.APP_URL,
-      'http://localhost:3000',
-      'http://127.0.0.1:3000',
-    ].filter(Boolean) as string[]
-  );
-
+  // Request-aware CORS validation (allows same-origin, configured URLs, Vercel, and Cloud Run)
+  const allowedOrigins = buildAllowedOrigins();
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.has(origin) || origin.endsWith('.run.app')) {
-          return callback(null, true);
-        }
-        return callback(new Error('Origin not allowed by CORS policy'));
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.headers.origin?.replace(/\/+$/, '');
+      if (!origin) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      const reqHost = req.headers['x-forwarded-host'] || req.headers.host;
+      const isSameHost =
+        Boolean(reqHost) && (origin === `https://${reqHost}` || origin === `http://${reqHost}`);
+
+      if (
+        isSameHost ||
+        allowedOrigins.has(origin) ||
+        origin.endsWith('.vercel.app') ||
+        origin.endsWith('.run.app')
+      ) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      return callback(new Error('Origin not allowed by CORS policy'));
     })
   );
 
@@ -52,6 +98,16 @@ export function createApiApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(sanitizeMiddleware);
+
+  // Ensure MongoDB connection & default hospital settings are initialized in serverless cold starts
+  app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
+    try {
+      await ensureApiReady();
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Rate limiting
   const authLimiter = rateLimit({
@@ -70,9 +126,19 @@ export function createApiApp() {
     message: { error: 'API rate limit exceeded. Please slow down.' },
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'MediCare HMS API', timestamp: new Date().toISOString() });
-  });
+  const healthHandler = (_req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      service: 'MediCare HMS API',
+      databaseMode: getDatabaseMode(),
+      databaseConnected: isMongoConnected(),
+      databaseNotice: isMongoConnected() ? undefined : getDatabaseNotice() || undefined,
+      timestamp: new Date().toISOString(),
+    });
+  };
+
+  app.get('/api', healthHandler);
+  app.get('/api/health', healthHandler);
 
   app.use('/api/auth', authLimiter, authRoutes);
   app.use('/api', apiLimiter, coreRoutes);

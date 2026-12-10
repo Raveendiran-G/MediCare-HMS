@@ -1,11 +1,11 @@
 import { Router } from 'express';
-import { repo } from '../services/repository.ts';
-import { protect, type AuthenticatedRequest } from '../middleware/authMiddleware.ts';
-import { authorize } from '../middleware/roleMiddleware.ts';
-import { askHospitalAdminAssistant } from '../services/geminiService.ts';
-import { ensureHospitalSettings } from '../services/seedService.ts';
-import { recordAuditLog } from '../services/auditService.ts';
-import { getDatabaseMode, getDatabaseNotice } from '../config/db.ts';
+import { repo } from '../services/repository.js';
+import { protect, type AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { authorize } from '../middleware/roleMiddleware.js';
+import { askHospitalAdminAssistant } from '../services/geminiService.js';
+import { ensureHospitalSettings } from '../services/seedService.js';
+import { recordAuditLog } from '../services/auditService.js';
+import { getDatabaseMode, getDatabaseNotice } from '../config/db.js';
 
 const router = Router();
 

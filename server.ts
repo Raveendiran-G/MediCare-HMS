@@ -2,9 +2,9 @@ import 'dotenv/config';
 import path from 'path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { connectDatabase } from './server/config/db.ts';
-import { ensureHospitalSettings } from './server/services/seedService.ts';
-import { createApiApp } from './server/app.ts';
+import { connectDatabase } from './server/config/db.js';
+import { ensureHospitalSettings } from './server/services/seedService.js';
+import { createApiApp } from './server/app.js';
 
 async function startServer() {
   await connectDatabase();
